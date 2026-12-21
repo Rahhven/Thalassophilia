@@ -61,6 +61,11 @@ textarea{min-height:90px;resize:vertical}
 .ci select,.ckh select{width:112px;flex:0 0 auto;padding:6px 4px}
 .todo{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut);margin-top:4px}
 .todo i{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+#vdlg{width:min(1100px,96vw);height:92vh;padding:0;overflow:hidden}
+#vdlg[open]{display:flex;flex-direction:column}
+.vh{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+.vh b{flex:1;word-break:break-word}
+#vf{flex:1;border:0;background:#fff;width:100%}
 #login{display:none;max-width:380px;margin:12vh auto;text-align:center;padding:0 20px}
 #login p{color:var(--mut)}
 #app{display:none}
@@ -77,6 +82,7 @@ textarea{min-height:90px;resize:vertical}
   <main id="board"></main>
 </div>
 
+<dialog id="vdlg"><div class="vh"><b id="vt"></b><button id="vx" class="pri">Cerrar</button></div><iframe id="vf" title="Documento"></iframe></dialog>
 <div id="band"></div>
 <div id="selbar"><span id="sc"></span><select id="sr"></select><button id="sm" class="pri">Mover</button><button id="sx">Quitar selección</button></div>
 
@@ -85,7 +91,7 @@ textarea{min-height:90px;resize:vertical}
   <label>Descripción</label><textarea id="d"></textarea>
   <label>Miembros asignados</label><div class="pick" id="mm"></div>
   <label>Checklists</label><div id="cks"></div><button class="add" id="addck">+ Checklist</button>
-  <label>Imágenes</label><div id="ib"></div>
+  <label>Adjuntos (imágenes, PDF, HTML, enlaces)</label><div id="ib"></div>
   <div class="btns"><button class="del" id="del">Borrar</button><button id="cx">Cancelar</button><button class="pri" id="ok">Guardar</button></div>
 </dialog>
 
@@ -94,7 +100,7 @@ textarea{min-height:90px;resize:vertical}
   <label>Color</label><input type="color" id="lc">
   <label>Fila</label><select id="lr"></select>
   <label>Posición dentro de la fila</label><div class="mrow"><button id="lml">◀ Mover</button><button id="lmr">Mover ▶</button></div>
-  <label>Imágenes</label><div id="lib"></div>
+  <label>Adjuntos (imágenes, PDF, HTML, enlaces)</label><div id="lib"></div>
   <div class="btns"><button class="del" id="ldel">Borrar</button><button id="lcx">Cancelar</button><button class="pri" id="lok">Guardar</button></div>
 </dialog>
 
@@ -177,7 +183,7 @@ function colEl(L){
   const items=srt(S.cards.filter(c=>c.listId===L.id)),col=el("div","col"),h=el("div","ch");
   col.style.setProperty("--lc",L.color||"#4b5170");col.dataset.id=L.id;col.classList.toggle("sel",sel.has(L.id));
   h.appendChild(el("h2",null,L.name+" ("+items.length+")"));
-  if(L.imgs)h.appendChild(el("span","mut","🖼 "+L.imgs));
+  if(L.imgs)h.appendChild(el("span","mut","📎 "+L.imgs));
   const e=el("button","ico","✎");e.title="Editar lista";e.onclick=()=>openList(L);h.appendChild(e);col.appendChild(h);
   const list=el("div","list");items.forEach(c=>list.appendChild(cardEl(c)));col.appendChild(list);
   const a=el("button","add","+ Añadir tarjeta");a.onclick=()=>openCard({listId:L.id});col.appendChild(a);
@@ -204,7 +210,7 @@ function cardEl(c){
   const items=(c.checklists||[]).flatMap(k=>k.items);
   (c.checklists||[]).forEach(k=>{const m=mem(k.assignee);if(m){const s=el("span","chip","☑ "+k.name);s.style.background=m.color;s.style.color=ink(m.color);meta.appendChild(s)}});
   if(items.length)meta.appendChild(el("span",null,"☑ "+items.filter(i=>i.d).length+"/"+items.length));
-  if(c.imgs)meta.appendChild(el("span",null,"🖼 "+c.imgs));
+  if(c.imgs)meta.appendChild(el("span",null,"📎 "+c.imgs));
   if(meta.children.length)d.appendChild(meta);
   const todo=items.filter(i=>!i.d&&mem(i.assignee));
   todo.slice(0,4).forEach(i=>{const r=el("div","todo"),dot=el("i");dot.style.background=mem(i.assignee).color;r.append(dot,el("span",null,i.t));d.appendChild(r)});
@@ -275,16 +281,55 @@ async function shrink(f){
     cv.getContext("2d").drawImage(bm,0,0,cv.width,cv.height);const u=cv.toDataURL("image/jpeg",q);if(u.length<700000)return u;s*=.8}
   throw new Error("grande");
 }
+const b64of=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(",")[1]);r.onerror=rej;r.readAsDataURL(f)});
+function fileRow(box,name,open,del,ico){
+  const r=el("div","mrow");r.style.marginBottom="6px";
+  const b=el("button",null,ico+" "+name);b.style.cssText="flex:1;text-align:left";b.onclick=open;
+  const x=el("button","x","×");x.title="Quitar";x.onclick=()=>confirm("¿Quitar este adjunto?")&&del();r.append(b,x);box.appendChild(r);
+}
+let vurl=null;
+function viewFile(g){
+  const u8=Uint8Array.from(atob(g.map(d=>d.data).join("")),c=>c.charCodeAt(0)),fr=$("#vf");
+  $("#vt").textContent=g[0].name;
+  if(g[0].mime==="application/pdf"){fr.removeAttribute("srcdoc");fr.removeAttribute("sandbox");fr.src=vurl=URL.createObjectURL(new Blob([u8],{type:"application/pdf"}))}
+  else{fr.removeAttribute("src");fr.setAttribute("sandbox","allow-scripts allow-popups");fr.srcdoc=new TextDecoder().decode(u8)}
+  $("#vdlg").showModal();
+}
+$("#vx").onclick=()=>$("#vdlg").close();
+$("#vdlg").addEventListener("close",()=>{const f=$("#vf");f.removeAttribute("srcdoc");f.src="about:blank";if(vurl){URL.revokeObjectURL(vurl);vurl=null}});
 function imgPanel(box,ownerId,coll,owner,isNew){
-  box.textContent="";const th=el("div","thumbs"),inp=el("input");inp.type="file";inp.accept="image/*";inp.multiple=true;box.append(th,inp);
+  box.textContent="";
+  const th=el("div","thumbs"),fl=el("div"),inp=el("input"),lk=el("button","add","+ Enlace (Drive, web…)");
+  inp.type="file";inp.accept="image/*,.pdf,.html,.htm";inp.multiple=true;box.append(th,fl,inp,lk);
   let n=0;
   const stop=onSnapshot(query(collection(db,"images"),where("ownerId","==",ownerId)),s=>{
-    n=s.size;th.textContent="";
-    s.docs.forEach(d=>{const w=el("div","th"),im=el("img");im.src=d.data().data;im.onclick=()=>w.classList.toggle("big");
-      const x=el("button","x","×");x.onclick=()=>deleteDoc(d.ref);w.append(im,x);th.appendChild(w)});
+    const all=s.docs.map(d=>({ref:d.ref,...d.data()})),groups={};th.textContent="";fl.textContent="";
+    all.forEach(d=>{
+      if(!d.kind){const w=el("div","th"),im=el("img");im.src=d.data;im.onclick=()=>w.classList.toggle("big");
+        const x=el("button","x","×");x.onclick=()=>deleteDoc(d.ref);w.append(im,x);th.appendChild(w)}
+      else if(d.kind==="file")(groups[d.group]=groups[d.group]||[]).push(d);
+      else fileRow(fl,d.name,()=>window.open(d.url,"_blank","noopener"),()=>deleteDoc(d.ref),"🔗");
+    });
+    Object.values(groups).forEach(g=>{g.sort((a,b)=>a.idx-b.idx);
+      fileRow(fl,g[0].name+" ("+Math.round(g[0].size/1024)+" KB)",()=>viewFile(g),()=>Promise.all(g.map(d=>deleteDoc(d.ref))),g[0].mime==="application/pdf"?"📄":"🌐")});
+    n=all.filter(d=>d.kind!=="file").length+Object.keys(groups).length;
     if(!isNew&&n!==(owner.imgs||0)){owner.imgs=n;updateDoc(D(coll,ownerId),{imgs:n})}
   });
-  inp.onchange=async()=>{for(const f of inp.files){try{await setDoc(D("images",uid()),{ownerId,data:await shrink(f),name:f.name})}catch(e){alert("No se pudo adjuntar "+f.name)}}inp.value=""};
+  lk.onclick=async()=>{
+    const u=(prompt("Pega el enlace (https://…)")||"").trim();if(!u)return;
+    if(!/^https:\/\//i.test(u))return alert("El enlace debe empezar por https://");
+    await setDoc(D("images",uid()),{ownerId,kind:"link",name:prompt("Nombre del enlace",u.slice(8,48))||u,url:u});
+  };
+  inp.onchange=async()=>{
+    for(const f of inp.files){try{
+      if(f.type.startsWith("image/")){await setDoc(D("images",uid()),{ownerId,data:await shrink(f),name:f.name});continue}
+      if(!/\.(pdf|html?)$/i.test(f.name))throw new Error("tipo");
+      if(f.size>8e6)throw new Error("grande");
+      const b64=await b64of(f),g=uid(),mime=/\.pdf$/i.test(f.name)?"application/pdf":"text/html",CH=700000;
+      for(let i=0;i*CH<b64.length;i++)await setDoc(D("images",uid()),{ownerId,kind:"file",group:g,idx:i,name:f.name,mime,size:f.size,data:b64.slice(i*CH,(i+1)*CH)});
+    }catch(e){alert("No se pudo adjuntar "+f.name+(e.message==="grande"?": pasa de 8 MB, usa un enlace":e.message==="tipo"?": solo imágenes, PDF o HTML":""))}}
+    inp.value="";
+  };
   return {stop,count:()=>n};
 }
 
