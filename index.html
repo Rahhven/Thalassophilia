@@ -81,7 +81,7 @@ textarea{min-height:90px;resize:vertical}
 <div id="app">
   <header>
     <h1>Tablero</h1><span id="st"></span><select id="fw" title="Resaltar el trabajo de un miembro"></select>
-    <button id="bm">Miembros</button><button id="imp">Importar Trello</button><button id="exp">Exportar copia</button><button id="out">Salir</button>
+    <button id="bm">Miembros</button><button id="imp">Importar Trello / copia</button><button id="exp">Exportar copia</button><button id="out">Salir</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
   </header>
   <main id="board"></main>
@@ -436,11 +436,27 @@ $("#exp").onclick=async()=>{
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="tablero-copia-"+new Date().toISOString().slice(0,10)+".json";a.click();
 };
 const TC={red:"#ef4444",orange:"#f59e0b",yellow:"#eab308",green:"#22c55e",blue:"#3b82f6",purple:"#a855f7",pink:"#ec4899"};
+/* Restaurar una copia hecha con "Exportar copia": crea o actualiza filas, listas, tarjetas, miembros y adjuntos (no borra nada) */
+async function restaurar(j){
+  const ops=[];
+  for(const c of ["rows","lists","cards","members","images"])
+    (j[c]||[]).forEach(({id,...d})=>ops.push([c,id,d,JSON.stringify(d).length]));
+  if(!confirm("Se van a crear o actualizar "+ops.length+" entradas con los datos de la copia. Lo que hayas cambiado en esas tarjetas desde que exportaste se sobrescribirá. ¿Continuar?"))return;
+  let b=writeBatch(db),n=0,sz=0;
+  for(const [c,id,d,l] of ops){
+    if(n>=400||sz+l>4e6){await b.commit();b=writeBatch(db);n=0;sz=0}
+    b.set(D(c,id),d);n++;sz+=l;
+  }
+  if(n)await b.commit();
+  st.textContent="Copia restaurada: "+ops.length+" entradas";
+}
 $("#imp").onclick=()=>$("#file").click();
 $("#file").onchange=async e=>{
   const f=e.target.files[0];e.target.value="";if(!f)return;
   try{
-    const j=JSON.parse(await f.text());if(!j.lists||!j.cards)throw new Error("No parece un JSON de Trello");
+    const j=JSON.parse(await f.text());
+    if(j.rows&&j.members&&Array.isArray(j.images)&&Array.isArray(j.cards)){await restaurar(j);return}
+    if(!j.lists||!j.cards)throw new Error("No parece un JSON de Trello ni una copia del tablero");
     const cl={};(j.checklists||[]).forEach(c=>(cl[c.idCard]=cl[c.idCard]||[]).push(c));
     const ops=[];
     j.lists.filter(l=>!l.closed&&!S.lists.some(x=>x.id==="t_"+l.id)).forEach(l=>ops.push(["lists","t_"+l.id,{name:l.name,order:l.pos,color:"#4b5170"}]));
